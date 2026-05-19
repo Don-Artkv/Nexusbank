@@ -1,0 +1,226 @@
+@page "/investments"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject SessionService Session
+@inject IInvestmentRepository InvRepo
+@inject ICardRepository CardRepo
+@inject InvestmentService InvSvc
+@implements IDisposable
+
+<PageTitle>Инвестиции — NexusBank</PageTitle>
+
+<div class="nb-page">
+    <div class="nb-page__content">
+        <div class="nb-inv-layout">
+            <div class="nb-inv-left">
+                <div class="nb-section-head">
+                    <h2 class="nb-section-title">Мой портфель</h2>
+                    <div class="nb-portfolio-total">
+                        <span class="nb-portfolio-total__val">@((_totalVal).ToString("N0")) ₽</span>
+                        <span class="nb-portfolio-total__pnl @(_pnl>=0?"nb-text--success":"nb-text--danger")">
+                            @(_pnl>=0?"+":"")@((_pnl).ToString("N0")) ₽ (@(_pnlPct>=0?"+":"")@((_pnlPct).ToString("F1"))%)
+                        </span>
+                    </div>
+                </div>
+
+                @if (!_portfolio.Any())
+                {
+                    <div class="nb-empty">
+                        <div class="nb-empty__icon"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
+                        <div class="nb-empty__title">Портфель пуст</div>
+                        <p class="nb-empty__sub">Купите первый актив справа</p>
+                    </div>
+                }
+                @foreach (var inv in _portfolio)
+                {
+                    var cur   = InvestmentService.Market.FirstOrDefault(m => m.Symbol == inv.Symbol);
+                    var price = cur.Symbol != null ? cur.Price : inv.CurrentPrice;
+                    var val   = price * inv.Quantity;
+                    var cost  = inv.AvgPrice * inv.Quantity;
+                    var pnl   = val - cost;
+                    var pnlPct= cost > 0 ? pnl / cost * 100 : 0;
+                    <div class="nb-inv-card">
+                        <div class="nb-inv-card__left">
+                            @if (!string.IsNullOrEmpty(inv.LogoUrl))
+                            { <img src="@inv.LogoUrl" class="nb-inv-card__logo" alt="@inv.Symbol" /> }
+                            else
+                            { <div class="nb-inv-card__logo-placeholder">@(inv.Symbol.Length >= 2 ? inv.Symbol[..2] : inv.Symbol)</div> }
+                            <div>
+                                <div class="nb-inv-card__sym">@inv.Symbol</div>
+                                <div class="nb-inv-card__name">@inv.Name</div>
+                                <div class="nb-inv-card__qty">@(inv.Quantity.ToString("G6")) шт.</div>
+                            </div>
+                        </div>
+                        <div class="nb-inv-card__right">
+                            <div class="nb-inv-card__val">@(val.ToString("N0")) ₽</div>
+                            <div class="nb-inv-card__price">@(price.ToString("N2")) ₽/шт.</div>
+                            <div class="nb-inv-card__pnl @(pnl>=0?"nb-text--success":"nb-text--danger")">
+                                @(pnl>=0?"+":"")@(pnl.ToString("N0")) ₽ (@(pnlPct>=0?"+":"")@(pnlPct.ToString("F1"))%)
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                <div class="nb-section-head" style="margin-top:1.5rem">
+                    <h2 class="nb-section-title">История сделок</h2>
+                </div>
+                <div class="nb-tx-list">
+                    @foreach (var t in _invTxs)
+                    {
+                        <div class="nb-tx">
+                            <div class="nb-tx__icon nb-tx__icon--@(t.Type=="Buy"?"green":"amber")">
+                                @if (t.Type == "Buy")
+                                { @((MarkupString)"<svg width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'><line x1='12' y1='5' x2='12' y2='19'/><line x1='5' y1='12' x2='19' y2='12'/></svg>") }
+                                else
+                                { @((MarkupString)"<svg width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'><line x1='5' y1='12' x2='19' y2='12'/></svg>") }
+                            </div>
+                            <div class="nb-tx__info">
+                                <div class="nb-tx__desc">@(t.Type == "Buy" ? "Покупка" : "Продажа") · @(t.Quantity.ToString("G6")) шт. × @(t.Price.ToString("N2")) ₽</div>
+                                <div class="nb-tx__date">@t.CreatedAt.ToLocalTime().ToString("d MMM, HH:mm")</div>
+                            </div>
+                            <div class="nb-tx__amount @(t.Type=="Buy"?"nb-tx__amount--out":"nb-tx__amount--in")">
+                                @(t.Type=="Buy"?"−":"+")@(t.Total.ToString("N0")) ₽
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <div class="nb-inv-right">
+                <h2 class="nb-form-title">Рынок</h2>
+
+                <div class="nb-form__field" style="margin-bottom:1rem">
+                    <label class="nb-form__label">Счёт для операций</label>
+                    <select class="nb-form__select" @bind="_cardId">
+                        @foreach (var c in _cards)
+                        { <option value="@c.Id">**** @c.Number[^4..] — @(c.Balance.ToString("N0")) ₽</option> }
+                    </select>
+                </div>
+
+                @if (!string.IsNullOrEmpty(_err))
+                { <div class="nb-alert nb-alert--error" style="margin-bottom:1rem">@_err</div> }
+                @if (!string.IsNullOrEmpty(_ok2))
+                { <div class="nb-alert nb-alert--success" style="margin-bottom:1rem">@_ok2</div> }
+
+                <div class="nb-market-list">
+                    @foreach (var asset in InvestmentService.Market)
+                    {
+                        var a = asset;
+                        var myInv = _portfolio.FirstOrDefault(i => i.Symbol == a.Symbol);
+                        var selCls = _selectedSymbol == a.Symbol ? "selected" : "";
+                        <div class="nb-market-item @selCls"
+                             @onclick="()=>{ _selectedSymbol=a.Symbol; _qty=1m; _err=string.Empty; _ok2=string.Empty; }">
+                            <div class="nb-market-item__left">
+                                @if (!string.IsNullOrEmpty(a.Logo))
+                                { <img src="@a.Logo" class="nb-market-item__logo" alt="@a.Symbol" /> }
+                                else
+                                { <div class="nb-market-item__logo-placeholder">@(a.Symbol.Length >= 2 ? a.Symbol[..2] : a.Symbol)</div> }
+                                <div>
+                                    <div class="nb-market-item__sym">@a.Symbol</div>
+                                    <div class="nb-market-item__name">@a.Name</div>
+                                </div>
+                            </div>
+                            <div class="nb-market-item__right">
+                                <div class="nb-market-item__price">@(a.Price.ToString("N2")) ₽</div>
+                                <div class="nb-market-item__change @(a.Change>=0?"nb-text--success":"nb-text--danger")">
+                                    @(a.Change>=0?"+":"")@(a.Change.ToString("F1"))%
+                                </div>
+                                @if (myInv != null)
+                                { <div class="nb-market-item__owned">@(myInv.Quantity.ToString("G4")) шт.</div> }
+                            </div>
+                        </div>
+
+                        @if (_selectedSymbol == a.Symbol)
+                        {
+                            <div class="nb-buy-form">
+                                <div class="nb-form__field" style="margin-bottom:.5rem">
+                                    <label class="nb-form__label" style="font-size:.62rem">Количество акций</label>
+                                    <input class="nb-form__input nb-form__input--mono" type="number" min="0.001" step="0.001"
+                                           placeholder="0" @bind="_qty" style="font-size:1rem;font-weight:700" />
+                                </div>
+                                <div class="nb-buy-breakdown">
+                                    <div class="nb-buy-row">
+                                        <span>Цена за 1 шт.</span>
+                                        <span>@(a.Price.ToString("N2")) ₽</span>
+                                    </div>
+                                    <div class="nb-buy-row">
+                                        <span>Количество</span>
+                                        <span>× @_qty</span>
+                                    </div>
+                                    <div class="nb-buy-row nb-buy-row--total">
+                                        <span>Итого</span>
+                                        <strong>@((a.Price * _qty).ToString("N0")) ₽</strong>
+                                    </div>
+                                </div>
+                                <div class="nb-buy-form__btns" style="margin-top:.65rem">
+                                    <button class="nb-btn nb-btn--success nb-btn--sm" @onclick="()=>Buy(a.Symbol)">Купить</button>
+                                    @if (myInv != null)
+                                    { <button class="nb-btn nb-btn--danger nb-btn--sm" @onclick="()=>Sell(a.Symbol)">Продать @(myInv.Quantity.ToString("G4")) шт.</button> }
+                                </div>
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    List<Investment>            _portfolio = new();
+    List<InvestmentTransaction> _invTxs   = new();
+    List<BankCard>              _cards     = new();
+    int     _cardId;
+    string  _selectedSymbol = "", _err = "", _ok2 = "";
+    decimal _qty   = 1;
+    decimal _totalVal, _pnl, _pnlPct;
+    Timer?  _timer;
+    bool    _disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+        _timer = new Timer(async _ => {
+            if (_disposed) return;
+            try { await InvokeAsync(async () => { if (_disposed) return; await Load(); StateHasChanged(); }); }
+            catch { }
+        }, null, 30000, 30000);
+    }
+
+    async Task Load()
+    {
+        _portfolio = await InvRepo.GetUserInvestmentsAsync(Session.UserId);
+        _invTxs   = await InvRepo.GetUserInvTransactionsAsync(Session.UserId, 20);
+        _cards     = await CardRepo.GetUserCardsAsync(Session.UserId);
+        if (_cardId == 0) _cardId = _cards.FirstOrDefault()?.Id ?? 0;
+
+        _totalVal = 0; var totalCost = 0m;
+        foreach (var inv in _portfolio)
+        {
+            var cur = InvestmentService.Market.FirstOrDefault(m => m.Symbol == inv.Symbol);
+            var price = cur.Symbol != null ? cur.Price : inv.CurrentPrice;
+            _totalVal += price * inv.Quantity;
+            totalCost += inv.AvgPrice * inv.Quantity;
+        }
+        _pnl    = _totalVal - totalCost;
+        _pnlPct = totalCost > 0 ? _pnl / totalCost * 100 : 0;
+    }
+
+    async Task Buy(string symbol)
+    {
+        _err = ""; _ok2 = "";
+        var (ok, err) = await InvSvc.BuyAsync(Session.UserId, _cardId, symbol, _qty);
+        if (ok) { _ok2 = $"Куплено {symbol} × {_qty}"; await Load(); }
+        else _err = err ?? "Ошибка";
+    }
+
+    async Task Sell(string symbol)
+    {
+        _err = ""; _ok2 = "";
+        var (ok, err) = await InvSvc.SellAsync(Session.UserId, _cardId, symbol, _qty);
+        if (ok) { _ok2 = $"Продано {symbol} × {_qty}"; await Load(); }
+        else _err = err ?? "Ошибка";
+    }
+
+    public void Dispose() { _disposed = true; _timer?.Dispose(); }
+}

@@ -1,0 +1,77 @@
+@page "/register"
+@layout AuthLayout
+@attribute [AllowAnonymous]
+<PageTitle>Регистрация — NexusBank</PageTitle>
+
+<div class="nbx-root">
+    <div class="nbx-bg">
+        <div class="nbx-glow nbx-glow--1" style="background:rgba(109,40,217,.18)"></div>
+        <div class="nbx-glow nbx-glow--2" style="background:rgba(5,150,105,.14)"></div>
+        <div class="nbx-glow nbx-glow--3" style="background:rgba(29,78,216,.12)"></div>
+    </div>
+
+    <div class="nbx-brand">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-4 0v2"/><path d="M8 7V5a2 2 0 0 0-4 0v2"/></svg>
+        NexusBank
+    </div>
+
+    <div class="nbx-card" style="top:5rem;left:2rem;transform:rotate(-7deg);background:linear-gradient(135deg,#4c1d95,#6d28d9)">
+        <div class="nbx-chip"></div>
+        <div class="nbx-cnum">4812 •••• •••• 9901</div>
+        <div class="nbx-crow"><div><div class="nbx-clbl">Владелец</div><div class="nbx-cval">ВАШЕ ИМЯ</div></div><div style="text-align:right"><div class="nbx-clbl">Срок</div><div class="nbx-cval">12/29</div></div></div>
+    </div>
+
+    <div class="nbx-card" style="top:13.5rem;left:5rem;transform:rotate(4deg);background:linear-gradient(135deg,#064e3b,#047857);opacity:.75">
+        <div class="nbx-ctop"><span>NexusBank</span><svg width="32" height="19" viewBox="0 0 50 30"><circle cx="19" cy="15" r="15" fill="#eb001b" opacity=".9"/><circle cx="31" cy="15" r="15" fill="#f79e1b" opacity=".9"/></svg></div>
+        <div class="nbx-chip"></div>
+        <div class="nbx-cnum">4YYY •••• •••• YYYY</div>
+        <div class="nbx-crow"><div><div class="nbx-clbl">Владелец</div><div class="nbx-cval">ВАШЕ ИМЯ</div></div><div style="text-align:right"><div class="nbx-clbl">Срок</div><div class="nbx-cval">12/29</div></div></div>
+    </div>
+
+    <div class="nbx-card nbx-card--sm" style="bottom:6rem;left:3rem;transform:rotate(-4deg);background:linear-gradient(135deg,#78350f,#d97706);opacity:.7">
+        <div class="nbx-chip"></div>
+        <div class="nbx-cnum">4233 •••• •••• 8812</div>
+        <div class="nbx-crow"><span>NEXUS GOLD</span><span>11/28</span></div>
+    </div>
+
+    <div class="nbx-tagline">Открой счёт<br/><span>за 2 минуты.</span></div>
+
+    <div class="nbx-side">
+        <div class="nbx-step">НОВЫЙ АККАУНТ</div>
+        <h1 class="nbx-title">Регистрация</h1>
+        <p class="nbx-sub">Уже есть аккаунт? <a href="/login" class="nbx-link">Войти</a></p>
+
+        @if (!string.IsNullOrEmpty(Error))
+        {
+            <div class="nbx-err">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                @Error
+            </div>
+        }
+
+        <form action="/account/register" method="post" class="nbx-form">
+            <AntiforgeryToken />
+            <div class="nbx-field">
+                <label class="nbx-label">Полное имя</label>
+                <input class="nbx-input" type="text" name="fullName" placeholder="Иван Иванов" required />
+            </div>
+            <div class="nbx-field-row">
+                <div class="nbx-field">
+                    <label class="nbx-label">Телефон</label>
+                    <input class="nbx-input" type="tel" name="phone" placeholder="+7 900 000-00-00" required />
+                </div>
+                <div class="nbx-field">
+                    <label class="nbx-label">Email</label>
+                    <input class="nbx-input" type="email" name="email" placeholder="ivan@mail.ru" required autocomplete="email" />
+                </div>
+            </div>
+            <div class="nbx-field">
+                <label class="nbx-label">Пароль <span class="nbx-hint">мин. 8 символов</span></label>
+                <input class="nbx-input" type="password" name="password" placeholder="••••••••" required minlength="8" autocomplete="new-password" />
+            </div>
+            <button type="submit" class="nbx-btn">Создать аккаунт</button>
+        </form>
+    </div>
+</div>
+
+@code { [SupplyParameterFromQuery] string? Error { get; set; } }

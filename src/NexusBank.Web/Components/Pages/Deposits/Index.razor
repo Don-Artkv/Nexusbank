@@ -1,0 +1,134 @@
+@page "/deposits"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject SessionService Session
+@inject IDepositRepository DepositRepo
+@inject ICardRepository CardRepo
+@inject DepositService DepositSvc
+
+<PageTitle>Вклады — NexusBank</PageTitle>
+
+<div class="nb-page">
+    <div class="nb-page__content">
+        <div class="nb-two-col">
+            <div>
+                <h2 class="nb-section-title" style="margin-bottom:1.25rem">Мои вклады</h2>
+                @if (!_deposits.Any())
+                {
+                    <div class="nb-empty">
+                        <div class="nb-empty__icon"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 1 0 0 7h5a3.5 3.5 0 1 1 0 7H6"/></svg></div>
+                        <div class="nb-empty__title">Нет открытых вкладов</div>
+                    </div>
+                }
+                @foreach (var dep in _deposits)
+                {
+                    var earned = dep.CurrentAmount - dep.Amount;
+                    var daysLeft = (dep.ExpiryDate - DateTime.UtcNow).Days;
+                    <div class="nb-deposit-card">
+                        <div class="nb-deposit-card__head">
+                            <div>
+                                <div class="nb-deposit-card__name">@dep.Name</div>
+                                <div class="nb-deposit-card__amount">@(dep.CurrentAmount.ToString("N0")) ₽</div>
+                            </div>
+                            <div style="text-align:right">
+                                <span class="nb-badge nb-badge--green">@dep.InterestRate%</span>
+                                @if (dep.AutoRenew)
+                                { <div style="font-size:.72rem;color:var(--nb-muted);margin-top:.25rem">Автопродление</div> }
+                            </div>
+                        </div>
+                        <div class="nb-loan-card__details">
+                            <div class="nb-loan-detail"><span>Начальная сумма</span><span>@(dep.Amount.ToString("N0")) ₽</span></div>
+                            <div class="nb-loan-detail"><span>Начислено</span><span class="nb-text--success">+@(earned.ToString("N0")) ₽</span></div>
+                            <div class="nb-loan-detail"><span>Срок</span><span>@dep.TermMonths мес.</span></div>
+                            <div class="nb-loan-detail"><span>Истекает</span><span>@dep.ExpiryDate.ToLocalTime().ToString("d MMM yyyy") (@daysLeft д.)</span></div>
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <div class="nb-form-panel">
+                <h2 class="nb-form-title">Открыть вклад</h2>
+                @if (!string.IsNullOrEmpty(_err))
+                { <div class="nb-alert nb-alert--error">@_err</div> }
+                @if (!string.IsNullOrEmpty(_ok))
+                { <div class="nb-alert nb-alert--success">@_ok</div> }
+
+                <div class="nb-deposit-plans">
+                    @foreach (var (key, plan) in DepositService.Plans)
+                    {
+                        <div class="nb-deposit-plan @(_planKey==key?"active":"")" @onclick="()=>_planKey=key">
+                            <div class="nb-deposit-plan__rate">@plan.Rate%</div>
+                            <div class="nb-deposit-plan__name">@plan.Name</div>
+                            <div class="nb-deposit-plan__term">@plan.Term мес.</div>
+                            <div class="nb-deposit-plan__desc">@plan.Description</div>
+                        </div>
+                    }
+                </div>
+
+                @{
+                    DepositService.Plans.TryGetValue(_planKey, out var sel);
+                }
+
+                <div class="nb-form__field" style="margin-top:1.25rem">
+                    <label class="nb-form__label">Списать с карты</label>
+                    <select class="nb-form__select" @bind="_cardId">
+                        <option value="0">— Выбрать карту —</option>
+                        @foreach (var c in _cards)
+                        { <option value="@c.Id">**** @c.Number[^4..] — @(c.Balance.ToString("N0")) ₽</option> }
+                    </select>
+                </div>
+                <div class="nb-form__field">
+                    <label class="nb-form__label">Сумма (₽) @(sel.Name!=null?$"от {sel.Min:N0} до {sel.Max:N0}":"")</label>
+                    <input class="nb-form__input nb-form__input--mono" type="number" @bind="_amount" />
+                </div>
+                <div class="nb-form__field">
+                    <label class="nb-form__label">
+                        <input type="checkbox" @bind="_autoRenew" style="margin-right:.4rem" />
+                        Автоматическое продление
+                    </label>
+                </div>
+
+                @if (_amount > 0 && sel.Name != null)
+                {
+                    var income = _amount * sel.Rate / 100m * sel.Term / 12m;
+                    <div class="nb-loan-calc">
+                        <div class="nb-loan-calc__row"><span>Доход за @sel.Term мес.</span><strong class="nb-text--success">+@(income.ToString("N0")) ₽</strong></div>
+                        <div class="nb-loan-calc__row"><span>Итого</span><strong>@((_amount+income).ToString("N0")) ₽</strong></div>
+                    </div>
+                }
+
+                <button class="nb-btn nb-btn--primary nb-btn--full" @onclick="Open">Открыть вклад</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    List<Deposit>  _deposits = new();
+    List<BankCard> _cards    = new();
+    string  _planKey   = "Standard";
+    int     _cardId;
+    decimal _amount    = 50000;
+    bool    _autoRenew;
+    string  _err = "", _ok = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _deposits = await DepositRepo.GetUserDepositsAsync(Session.UserId);
+        _cards    = await CardRepo.GetUserCardsAsync(Session.UserId);
+        _cardId   = _cards.FirstOrDefault(c => c.IsDefault)?.Id ?? 0;
+    }
+
+    async Task Open()
+    {
+        _err = ""; _ok = "";
+        var (dep, err) = await DepositSvc.OpenAsync(Session.UserId, _cardId, _planKey, _amount, _autoRenew);
+        if (dep != null)
+        {
+            _ok = $"Вклад открыт на {_amount:N0} ₽";
+            _deposits = await DepositRepo.GetUserDepositsAsync(Session.UserId);
+            _cards    = await CardRepo.GetUserCardsAsync(Session.UserId);
+        }
+        else _err = err ?? "Ошибка";
+    }
+}

@@ -1,0 +1,172 @@
+@page "/banker"
+@attribute [Authorize(Roles = "Banker,Admin")]
+@rendermode InteractiveServer
+@inject SessionService Session
+@inject ILoanRepository LoanRepo
+@inject IUserRepository UserRepo
+@inject ITicketRepository TicketRepo
+@inject ICardRepository CardRepo
+@inject LoanService LoanSvc
+
+<PageTitle>Банкир — NexusBank</PageTitle>
+
+<div class="nb-page">
+    <div class="nb-page__content">
+        <div class="nb-banker-stats">
+            <div class="nb-stat-card">
+                <div class="nb-stat-card__icon" style="background:rgba(245,158,11,.1);color:#d97706">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+                </div>
+                <div>
+                    <div class="nb-stat-card__label">На рассмотрении</div>
+                    <div class="nb-stat-card__val">@_pending.Count</div>
+                </div>
+            </div>
+            <div class="nb-stat-card">
+                <div class="nb-stat-card__icon" style="background:rgba(239,68,68,.1);color:#ef4444">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                </div>
+                <div>
+                    <div class="nb-stat-card__label">Открытых тикетов</div>
+                    <div class="nb-stat-card__val">@_openTickets</div>
+                </div>
+            </div>
+            <div class="nb-stat-card">
+                <div class="nb-stat-card__icon" style="background:rgba(37,99,235,.1);color:#2563eb">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+                </div>
+                <div>
+                    <div class="nb-stat-card__label">Всего клиентов</div>
+                    <div class="nb-stat-card__val">@_clientCount</div>
+                </div>
+            </div>
+        </div>
+
+        <h2 class="nb-section-title" style="margin-bottom:1rem">Заявки на кредит</h2>
+        @if (!_pending.Any())
+        {
+            <div class="nb-empty"><div class="nb-empty__icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="20 6 9 17 4 12"/></svg></div><div class="nb-empty__title">Нет заявок</div></div>
+        }
+        @foreach (var loan in _pending)
+        {
+            var uid = loan;
+            <div class="nb-loan-app">
+                <div class="nb-loan-app__head">
+                    <div>
+                        <div class="nb-loan-app__client">@loan.User?.FullName</div>
+                        <div class="nb-loan-app__type">@LoanService.LoanTypes.GetValueOrDefault(loan.Type).Name · @(loan.Amount.ToString("N0")) ₽</div>
+                        <div class="nb-loan-app__detail">@loan.InterestRate% · @loan.TermMonths мес. · @(loan.MonthlyPayment.ToString("N0")) ₽/мес.</div>
+                        @if (!string.IsNullOrEmpty(loan.Purpose))
+                        { <div class="nb-loan-app__purpose">Цель: @loan.Purpose</div> }
+                        @{
+                            var lcard = _clientCards.GetValueOrDefault(loan.UserId)?.FirstOrDefault(c => c.Id == loan.CardId);
+                        }
+                        @if (loan.CardId.HasValue && lcard != null)
+                        {
+                            <div class="nb-loan-app__purpose" style="color:var(--nb-accent);display:flex;align-items:center;gap:.35rem">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+                                Зачисление на карту: **** @lcard.Number[^4..] (@lcard.Type)
+                            </div>
+                        }
+                        else
+                        { <div class="nb-loan-app__purpose" style="color:var(--nb-amber)">Клиент не выбрал карту</div> }
+                        <div class="nb-loan-app__date">Заявка от @loan.CreatedAt.ToLocalTime().ToString("d MMM yyyy")</div>
+                    </div>
+                    <div class="nb-loan-app__actions">
+                        <button class="nb-btn nb-btn--success nb-btn--sm" disabled="@(!loan.CardId.HasValue)" @onclick="()=>ApproveLoan(loan.Id)">Одобрить</button>
+                        <button class="nb-btn nb-btn--danger nb-btn--sm" @onclick="()=>RejectLoan(loan.Id)">Отклонить</button>
+                    </div>
+                </div>
+                @if (!string.IsNullOrEmpty(_loanMsg.GetValueOrDefault(loan.Id)))
+                { <div class="nb-alert nb-alert--success">@_loanMsg[loan.Id]</div> }
+            </div>
+        }
+
+        <h2 class="nb-section-title" style="margin:1.5rem 0 1rem">Обращения клиентов</h2>
+        <div class="nb-tickets-list">
+            @foreach (var t in _tickets)
+            {
+                var ticket = t;
+                <div class="nb-ticket nb-ticket--banker">
+                    <div class="nb-ticket__head">
+                        <span class="nb-ticket__title">@t.Title</span>
+                        <span class="nb-badge nb-badge--@TicketColor(t.Status)">@TicketLabel(t.Status)</span>
+                    </div>
+                    <div class="nb-ticket__cat">@t.User?.FullName · @t.Category · @t.CreatedAt.ToLocalTime().ToString("d MMM")</div>
+                    <div class="nb-ticket__msg">@t.Message</div>
+                    @if (t.Status != "Closed")
+                    {
+                        <div class="nb-ticket__reply-form">
+                            <input class="nb-form__input nb-form__input--sm" type="text" placeholder="Ответить..." @bind="_ticketReply[t.Id]" />
+                            <button class="nb-btn nb-btn--primary nb-btn--sm" @onclick="()=>ReplyTicket(ticket)">Ответить</button>
+                            <button class="nb-btn nb-btn--ghost nb-btn--sm" @onclick="()=>CloseTicket(ticket)">Закрыть</button>
+                        </div>
+                    }
+                    else if (!string.IsNullOrEmpty(t.Reply))
+                    { <div class="nb-ticket__reply">Ответ: @t.Reply</div> }
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    List<Loan>          _pending    = new();
+    List<SupportTicket> _tickets    = new();
+    Dictionary<int, List<BankCard>> _clientCards = new();
+    Dictionary<int, string> _loanMsg    = new();
+    Dictionary<int, string> _ticketReply = new();
+    int _clientCount, _openTickets;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _pending     = await LoanRepo.GetPendingAsync();
+        _tickets     = await TicketRepo.GetAllAsync();
+        _openTickets = _tickets.Count(t => t.Status != "Closed");
+        var users    = await UserRepo.GetAllAsync();
+        _clientCount = users.Count(u => u.Role == "Client");
+
+        foreach (var loan in _pending)
+        {
+            if (!_clientCards.ContainsKey(loan.UserId))
+                _clientCards[loan.UserId] = await CardRepo.GetUserCardsAsync(loan.UserId);
+        }
+    }
+
+    async Task ApproveLoan(int loanId)
+    {
+        var loan = _pending.FirstOrDefault(l => l.Id == loanId);
+        if (loan?.CardId == null) { _loanMsg[loanId] = "Карта не выбрана"; return; }
+        var (ok, err) = await LoanSvc.ApproveLoanAsync(Session.UserId, loanId, loan.CardId.Value);
+        _loanMsg[loanId] = ok ? "Кредит одобрен и выдан" : err ?? "Ошибка";
+        _pending = await LoanRepo.GetPendingAsync();
+    }
+
+    async Task RejectLoan(int loanId)
+    {
+        await LoanSvc.RejectLoanAsync(loanId);
+        _loanMsg[loanId] = "Заявка отклонена";
+        _pending = await LoanRepo.GetPendingAsync();
+    }
+
+    async Task ReplyTicket(SupportTicket t)
+    {
+        if (!_ticketReply.TryGetValue(t.Id, out var reply) || string.IsNullOrWhiteSpace(reply)) return;
+        t.Reply    = reply;
+        t.BankerId = Session.UserId;
+        t.Status   = "InProgress";
+        await TicketRepo.UpdateAsync(t);
+        _tickets = await TicketRepo.GetAllAsync();
+    }
+
+    async Task CloseTicket(SupportTicket t)
+    {
+        t.Status   = "Closed";
+        t.ClosedAt = DateTime.UtcNow;
+        await TicketRepo.UpdateAsync(t);
+        _tickets = await TicketRepo.GetAllAsync();
+    }
+
+    static string TicketColor(string s) => s switch { "Closed" => "gray", "InProgress" => "blue", _ => "amber" };
+    static string TicketLabel(string s) => s switch { "Open" => "Открыт", "InProgress" => "В обработке", "Closed" => "Закрыт", _ => s };
+}

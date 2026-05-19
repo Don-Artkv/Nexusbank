@@ -1,0 +1,28 @@
+version: '3.8'
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: nexusbank_db
+      POSTGRES_USER: nexusbank
+      POSTGRES_PASSWORD: nexusbank_pass
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U nexusbank -d nexusbank_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    ports:
+      - "5300:8080"
+    environment:
+      ConnectionStrings__Default: "Host=db;Port=5432;Database=nexusbank_db;Username=nexusbank;Password=nexusbank_pass"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

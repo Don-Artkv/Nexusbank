@@ -1,0 +1,223 @@
+@page "/loans"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject SessionService Session
+@inject ILoanRepository LoanRepo
+@inject ICardRepository CardRepo
+@inject LoanService LoanSvc
+
+<PageTitle>Кредиты — NexusBank</PageTitle>
+
+<div class="nb-page">
+    <div class="nb-page__content">
+        <div class="nb-two-col">
+            <div>
+                <h2 class="nb-section-title" style="margin-bottom:1.25rem">Мои кредиты</h2>
+                @if (!_loans.Any())
+                {
+                    <div class="nb-empty">
+                        <div class="nb-empty__icon"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
+                        <div class="nb-empty__title">Нет активных кредитов</div>
+                        <p class="nb-empty__sub">Оформите кредит справа</p>
+                    </div>
+                }
+                @foreach (var loan in _loans)
+                {
+                    var pct = loan.Amount > 0 ? (double)(loan.PaidAmount / loan.Amount * 100) : 0;
+                    var linkedCard = _cards.FirstOrDefault(c => c.Id == loan.CardId);
+                    <div class="nb-loan-card">
+                        <div class="nb-loan-card__head">
+                            <div>
+                                <div class="nb-loan-card__type">@LoanService.LoanTypes.GetValueOrDefault(loan.Type).Name</div>
+                                <div class="nb-loan-card__amount">@(loan.Amount.ToString("N0")) ₽</div>
+                                @if (linkedCard != null)
+                                {
+                                    <div style="font-size:.75rem;color:var(--nb-muted);font-family:var(--nb-mono);margin-top:.25rem">
+                                        Карта **** @linkedCard.Number[^4..]
+                                    </div>
+                                }
+                            </div>
+                            <span class="nb-badge nb-badge--@LoanStatusColor(loan.Status)">@LoanStatusLabel(loan.Status)</span>
+                        </div>
+                        <div class="nb-loan-card__details">
+                            <div class="nb-loan-detail"><span>Ставка</span><span>@loan.InterestRate%</span></div>
+                            <div class="nb-loan-detail"><span>Срок</span><span>@loan.TermMonths мес.</span></div>
+                            <div class="nb-loan-detail"><span>Ежемесячный платёж</span><span>@(loan.MonthlyPayment.ToString("N0")) ₽</span></div>
+                            <div class="nb-loan-detail"><span>Остаток долга</span><span class="nb-text--danger">@(loan.RemainingAmount.ToString("N0")) ₽</span></div>
+                            @if (loan.NextPaymentDate.HasValue && loan.Status == "Active")
+                            { <div class="nb-loan-detail"><span>Следующий платёж</span><span>@loan.NextPaymentDate.Value.ToLocalTime().ToString("d MMM yyyy")</span></div> }
+                        </div>
+                        @if (loan.Status == "Active")
+                        {
+                            <div class="nb-progress-wrap">
+                                <div class="nb-progress-bar" style="width:@(pct.ToString("F0"))%"></div>
+                            </div>
+                            <div class="nb-progress-label">Выплачено @(loan.PaidAmount.ToString("N0")) ₽ из @(loan.Amount.ToString("N0")) ₽</div>
+
+                            @if (_repayLoanId == loan.Id)
+                            {
+                                <div class="nb-inline-form" style="margin-top:.85rem">
+                                    <input class="nb-form__input nb-form__input--mono" type="number" min="1"
+                                           placeholder="Сумма платежа" @bind="_repayAmount" style="max-width:180px" />
+                                    <button class="nb-btn nb-btn--primary nb-btn--sm" @onclick="DoRepay">Внести</button>
+                                    <button class="nb-btn nb-btn--ghost nb-btn--sm" @onclick="()=>{ _repayLoanId=0; _repayMsg=string.Empty; }">Отмена</button>
+                                </div>
+                                @if (!string.IsNullOrEmpty(_repayMsg))
+                                { <div class="nb-alert @(_repayOk?"nb-alert--success":"nb-alert--error")" style="margin-top:.5rem">@_repayMsg</div> }
+                            }
+                            else
+                            {
+                                <button class="nb-btn nb-btn--ghost nb-btn--sm" style="margin-top:.75rem"
+                                        @onclick="()=>{ _repayLoanId=loan.Id; _repayAmount=loan.MonthlyPayment; _repayMsg=string.Empty; }">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+                                    Внести платёж
+                                </button>
+                            }
+                        }
+                    </div>
+                }
+            </div>
+
+            <div class="nb-form-panel">
+                <h2 class="nb-form-title">Подать заявку</h2>
+                @if (!string.IsNullOrEmpty(_applyError))
+                { <div class="nb-alert nb-alert--error">@_applyError</div> }
+                @if (!string.IsNullOrEmpty(_applySuccess))
+                { <div class="nb-alert nb-alert--success">@_applySuccess</div> }
+
+                <div class="nb-form__field">
+                    <label class="nb-form__label">Тип кредита</label>
+                    <select class="nb-form__select" @bind="_loanType" @bind:after="CalcPayment">
+                        @foreach (var (key, meta) in LoanService.LoanTypes)
+                        { <option value="@key">@meta.Name — от @meta.MinRate%</option> }
+                    </select>
+                </div>
+
+                <div class="nb-form__field">
+                    <label class="nb-form__label">Зачислить на карту</label>
+                    <select class="nb-form__select" @bind="_toCardId">
+                        <option value="0">— Выбрать карту —</option>
+                        @foreach (var c in _cards)
+                        { <option value="@c.Id">**** @c.Number[^4..] (@c.Type) — @(c.Balance.ToString("N0")) ₽</option> }
+                    </select>
+                </div>
+
+                @{
+                    LoanService.LoanTypes.TryGetValue(_loanType, out var m);
+                }
+                @if (m.Name != null)
+                {
+                    <div class="nb-loan-info-strip">
+                        <span>@(m.MinAmount.ToString("N0")) — @(m.MaxAmount.ToString("N0")) ₽</span>
+                        <span>@m.MinTerm–@m.MaxTerm мес.</span>
+                        <span>@m.MinRate–@m.MaxRate%</span>
+                    </div>
+                }
+
+                <div class="nb-form__field">
+                    <label class="nb-form__label">Сумма (₽)</label>
+                    <input class="nb-form__input nb-form__input--mono" type="number" @bind="_loanAmount" @bind:after="CalcPayment" />
+                </div>
+                <div class="nb-form__field">
+                    <label class="nb-form__label">Срок (месяцев)</label>
+                    <input class="nb-form__input nb-form__input--mono" type="number" @bind="_loanMonths" @bind:after="CalcPayment" />
+                </div>
+                <div class="nb-form__field">
+                    <label class="nb-form__label">Цель кредита</label>
+                    <input class="nb-form__input" type="text" placeholder="Ремонт, автомобиль..." @bind="_loanPurpose" />
+                </div>
+
+                @if (_monthlyPayment > 0)
+                {
+                    <div class="nb-loan-calc">
+                        <div class="nb-loan-calc__row"><span>Ежемесячный платёж</span><strong>@(_monthlyPayment.ToString("N0")) ₽</strong></div>
+                        <div class="nb-loan-calc__row"><span>Ставка</span><strong>@(_calcRate.ToString("F1"))%</strong></div>
+                        <div class="nb-loan-calc__row"><span>Переплата</span><strong>@(((_monthlyPayment*_loanMonths - _loanAmount).ToString("N0"))) ₽</strong></div>
+                    </div>
+                }
+
+                <button class="nb-btn nb-btn--primary nb-btn--full" @onclick="ApplyLoan">Подать заявку</button>
+
+                <div class="nb-loan-types-grid" style="margin-top:1.5rem">
+                    @foreach (var (key, meta) in LoanService.LoanTypes)
+                    {
+                        var k = key;
+                        <div class="nb-loan-type-chip @(_loanType==key?"active":"")" @onclick="()=>{ _loanType=k; CalcPayment(); }">
+                            <div class="nb-loan-type-chip__name">@meta.Name</div>
+                            <div class="nb-loan-type-chip__rate">от @meta.MinRate%</div>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    List<Loan>     _loans   = new();
+    List<BankCard> _cards   = new();
+    string  _loanType    = "Consumer";
+    int     _toCardId;
+    decimal _loanAmount  = 100000;
+    int     _loanMonths  = 12;
+    string  _loanPurpose = "";
+    decimal _monthlyPayment, _calcRate;
+    string  _applyError = "", _applySuccess = "";
+    int     _repayLoanId;
+    decimal _repayAmount;
+    string  _repayMsg = "";
+    bool    _repayOk;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _loans = await LoanRepo.GetUserLoansAsync(Session.UserId);
+        _cards = await CardRepo.GetUserCardsAsync(Session.UserId);
+        _toCardId = _cards.FirstOrDefault(c => c.IsDefault)?.Id ?? 0;
+        CalcPayment();
+    }
+
+    void CalcPayment()
+    {
+        if (!LoanService.LoanTypes.TryGetValue(_loanType, out var m)) return;
+        _calcRate       = m.MinRate + (m.MaxRate - m.MinRate) * 0.4m;
+        _monthlyPayment = _loanAmount > 0 && _loanMonths > 0
+            ? Math.Round(LoanService.CalcMonthly(_loanAmount, _calcRate, _loanMonths), 2) : 0;
+    }
+
+    async Task ApplyLoan()
+    {
+        _applyError = ""; _applySuccess = "";
+        if (_toCardId == 0) { _applyError = "Выберите карту для зачисления"; return; }
+        var (loan, err) = await LoanSvc.ApplyAsync(Session.UserId, _loanType, _loanAmount, _loanMonths, _loanPurpose, _toCardId);
+        if (loan != null)
+        {
+            _applySuccess = "Заявка принята! Рассмотрение до 3 рабочих дней.";
+            _loans = await LoanRepo.GetUserLoansAsync(Session.UserId);
+        }
+        else _applyError = err ?? "Ошибка";
+    }
+
+    async Task DoRepay()
+    {
+        _repayMsg = "";
+        var (ok, err) = await LoanSvc.RepayAsync(Session.UserId, _repayLoanId, _repayAmount);
+        _repayOk  = ok;
+        _repayMsg = ok ? "Платёж принят" : err ?? "Ошибка";
+        if (ok)
+        {
+            _loans = await LoanRepo.GetUserLoansAsync(Session.UserId);
+            _cards = await CardRepo.GetUserCardsAsync(Session.UserId);
+            if (_loans.All(l => l.Id != _repayLoanId || l.Status == "Paid"))
+                _repayLoanId = 0;
+        }
+    }
+
+    static string LoanStatusColor(string s) => s switch {
+        "Active"   => "green", "Pending" => "amber",
+        "Paid"     => "gray",  "Rejected"=> "red", _ => "gray"
+    };
+    static string LoanStatusLabel(string s) => s switch {
+        "Active"   => "Активен",  "Pending" => "На рассмотрении",
+        "Paid"     => "Закрыт",   "Rejected"=> "Отклонён", _ => s
+    };
+}

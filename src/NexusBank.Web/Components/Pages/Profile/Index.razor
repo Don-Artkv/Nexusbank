@@ -1,0 +1,178 @@
+@page "/profile"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject SessionService Session
+@inject IUserRepository UserRepo
+@inject ITicketRepository TicketRepo
+
+<PageTitle>Профиль — NexusBank</PageTitle>
+
+<div class="nb-page">
+    <div class="nb-page__content nb-page__content--narrow" style="margin:0 auto">
+        @if (_user != null)
+        {
+            <div class="nb-profile-header">
+                <div class="nb-profile-avatar" style="background:@_user.AvatarColor">@_user.FullName[0]</div>
+                <div>
+                    <div class="nb-profile-name">@_user.FullName</div>
+                    <div class="nb-profile-role">@RoleLabel</div>
+                    <div class="nb-profile-since">Клиент с @_user.CreatedAt.ToLocalTime().ToString("MMMM yyyy")</div>
+                </div>
+            </div>
+
+            <div class="nb-form-panel">
+                <h2 class="nb-form-title">Личные данные</h2>
+                @if (!string.IsNullOrEmpty(_saveMsg))
+                { <div class="nb-alert @(_saveOk?"nb-alert--success":"nb-alert--error")">@_saveMsg</div> }
+                <div class="nb-form">
+                    <div class="nb-form__field">
+                        <label class="nb-form__label">Полное имя</label>
+                        <input class="nb-form__input" type="text" @bind="_fullName" />
+                    </div>
+                    <div class="nb-form__row">
+                        <div class="nb-form__field">
+                            <label class="nb-form__label">Телефон</label>
+                            <input class="nb-form__input nb-form__input--mono" type="tel" @bind="_phone" />
+                        </div>
+                        <div class="nb-form__field">
+                            <label class="nb-form__label">Email</label>
+                            <input class="nb-form__input" type="email" @bind="_email" />
+                        </div>
+                    </div>
+                    <button class="nb-btn nb-btn--primary" @onclick="SaveProfile">Сохранить</button>
+                </div>
+            </div>
+
+            <div class="nb-form-panel" style="margin-top:1.5rem">
+                <h2 class="nb-form-title">Сменить пароль</h2>
+                @if (!string.IsNullOrEmpty(_passMsg))
+                { <div class="nb-alert @(_passOk?"nb-alert--success":"nb-alert--error")">@_passMsg</div> }
+                <div class="nb-form">
+                    <div class="nb-form__field">
+                        <label class="nb-form__label">Текущий пароль</label>
+                        <input class="nb-form__input" type="password" @bind="_oldPass" />
+                    </div>
+                    <div class="nb-form__field">
+                        <label class="nb-form__label">Новый пароль</label>
+                        <input class="nb-form__input" type="password" @bind="_newPass" />
+                    </div>
+                    <button class="nb-btn nb-btn--primary" @onclick="ChangePassword">Изменить пароль</button>
+                </div>
+            </div>
+
+            <div class="nb-form-panel" style="margin-top:1.5rem">
+                <h2 class="nb-form-title">Служба поддержки</h2>
+                @if (!string.IsNullOrEmpty(_ticketMsg))
+                { <div class="nb-alert nb-alert--success">@_ticketMsg</div> }
+                <div class="nb-form">
+                    <div class="nb-form__field">
+                        <label class="nb-form__label">Категория</label>
+                        <select class="nb-form__select" @bind="_ticketCat">
+                            <option value="General">Общий вопрос</option>
+                            <option value="Card">Проблема с картой</option>
+                            <option value="Transfer">Перевод</option>
+                            <option value="Loan">Кредит</option>
+                            <option value="Technical">Технический вопрос</option>
+                        </select>
+                    </div>
+                    <div class="nb-form__field">
+                        <label class="nb-form__label">Тема</label>
+                        <input class="nb-form__input" type="text" @bind="_ticketTitle" placeholder="Кратко опишите проблему" />
+                    </div>
+                    <div class="nb-form__field">
+                        <label class="nb-form__label">Сообщение</label>
+                        <textarea class="nb-form__input nb-form__textarea" @bind="_ticketBody" placeholder="Подробное описание" rows="4"></textarea>
+                    </div>
+                    <button class="nb-btn nb-btn--primary" @onclick="SendTicket">Отправить обращение</button>
+                </div>
+
+                @if (_tickets.Any())
+                {
+                    <div style="margin-top:1.75rem;border-top:1px solid var(--nb-border);padding-top:1.25rem">
+                        <div class="nb-form__label" style="margin-bottom:.85rem">Мои обращения</div>
+                        @foreach (var t in _tickets)
+                        {
+                            <div class="nb-ticket">
+                                <div class="nb-ticket__head">
+                                    <span class="nb-ticket__title">@t.Title</span>
+                                    <span class="nb-badge nb-badge--@TicketColor(t.Status)">@TicketLabel(t.Status)</span>
+                                </div>
+                                <div class="nb-ticket__cat">@t.Category · @t.CreatedAt.ToLocalTime().ToString("d MMM yyyy")</div>
+                                @if (!string.IsNullOrEmpty(t.Reply))
+                                { <div class="nb-ticket__reply">Ответ: @t.Reply</div> }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    User? _user;
+    string _fullName = "", _phone = "", _email = "";
+    string _oldPass = "", _newPass = "";
+    string _saveMsg = "", _passMsg = "";
+    bool   _saveOk, _passOk;
+    string _ticketTitle = "", _ticketBody = "", _ticketCat = "General", _ticketMsg = "";
+    List<SupportTicket> _tickets = new();
+
+    string RoleLabel => _user?.Role switch { "Admin" => "Администратор", "Banker" => "Банкир", _ => "Клиент" };
+
+    protected override async Task OnInitializedAsync()
+    {
+        _user = await Session.GetUserAsync();
+        if (_user != null)
+        {
+            _fullName = _user.FullName;
+            _phone    = _user.Phone;
+            _email    = _user.Email;
+            _tickets  = await TicketRepo.GetUserTicketsAsync(_user.Id);
+        }
+    }
+
+    async Task SaveProfile()
+    {
+        if (_user == null) return;
+        _user.FullName = _fullName;
+        _user.Phone    = _phone;
+        _user.Email    = _email.ToLower();
+        await UserRepo.UpdateAsync(_user);
+        _saveOk  = true;
+        _saveMsg = "Данные сохранены";
+    }
+
+    async Task ChangePassword()
+    {
+        if (_user == null) return;
+        if (!global::BCrypt.Net.BCrypt.Verify(_oldPass, _user.PasswordHash))
+        { _passOk = false; _passMsg = "Неверный текущий пароль"; return; }
+        if (_newPass.Length < 8)
+        { _passOk = false; _passMsg = "Пароль минимум 8 символов"; return; }
+        _user.PasswordHash = global::BCrypt.Net.BCrypt.HashPassword(_newPass);
+        await UserRepo.UpdateAsync(_user);
+        _passOk  = true;
+        _passMsg = "Пароль успешно изменён";
+        _oldPass = ""; _newPass = "";
+    }
+
+    async Task SendTicket()
+    {
+        if (_user == null) return;
+        if (string.IsNullOrWhiteSpace(_ticketTitle) || string.IsNullOrWhiteSpace(_ticketBody)) return;
+        await TicketRepo.CreateAsync(new SupportTicket
+        {
+            UserId   = _user.Id,
+            Title    = _ticketTitle,
+            Message  = _ticketBody,
+            Category = _ticketCat,
+        });
+        _ticketMsg   = "Обращение отправлено. Ответим в течение 24 часов.";
+        _ticketTitle = ""; _ticketBody = "";
+        _tickets     = await TicketRepo.GetUserTicketsAsync(_user.Id);
+    }
+
+    static string TicketColor(string s) => s switch { "Closed" => "gray", "InProgress" => "blue", _ => "amber" };
+    static string TicketLabel(string s) => s switch { "Open" => "Открыт", "InProgress" => "В обработке", "Closed" => "Закрыт", _ => s };
+}

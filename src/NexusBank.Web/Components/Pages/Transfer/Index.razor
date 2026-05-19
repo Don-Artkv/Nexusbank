@@ -1,0 +1,130 @@
+@page "/transfer"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject SessionService Session
+@inject ICardRepository CardRepo
+@inject CardService CardSvc
+@inject ITransactionRepository TxRepo
+
+<PageTitle>Переводы — NexusBank</PageTitle>
+
+<div class="nb-page">
+    <div class="nb-page__content nb-page__content--narrow" style="margin:0 auto">
+        <div class="nb-form-panel">
+            <h2 class="nb-form-title">Перевод</h2>
+
+            @if (!string.IsNullOrEmpty(_error))
+            { <div class="nb-alert nb-alert--error">@_error</div> }
+            @if (!string.IsNullOrEmpty(_success))
+            { <div class="nb-alert nb-alert--success">@_success</div> }
+
+            <div class="nb-form">
+                <div class="nb-form__field">
+                    <label class="nb-form__label">Списать с карты</label>
+                    <select class="nb-form__select" @bind="_fromCardId">
+                        <option value="0">— Выбрать карту —</option>
+                        @foreach (var c in _cards.Where(c => c.Status == "Active"))
+                        { <option value="@c.Id">**** @c.Number[^4..] — @(c.Balance.ToString("N0")) ₽ (@c.Type)</option> }
+                    </select>
+                </div>
+
+                <div class="nb-form__field">
+                    <label class="nb-form__label">Номер карты получателя</label>
+                    <input class="nb-form__input nb-form__input--mono" type="text"
+                           placeholder="4XXX XXXX XXXX XXXX" @bind="_toCard"
+                           @oninput="FormatCardInput" maxlength="19" />
+                </div>
+
+                <div class="nb-form__field">
+                    <label class="nb-form__label">Сумма (₽)</label>
+                    <input class="nb-form__input nb-form__input--mono" type="number"
+                           min="1" placeholder="0.00" @bind="_amount" />
+                </div>
+
+                <div class="nb-form__field">
+                    <label class="nb-form__label">Комментарий <span style="opacity:.5;font-size:.85em">(необязательно)</span></label>
+                    <input class="nb-form__input" type="text" placeholder="За обед" @bind="_description" />
+                </div>
+
+                <button class="nb-btn nb-btn--primary nb-btn--full" @onclick="DoTransfer" disabled="@_processing">
+                    @if (_processing) { <span class="nb-spinner nb-spinner--sm"></span> }
+                    Перевести
+                </button>
+            </div>
+        </div>
+
+        <div class="nb-section-head" style="margin-top:2rem">
+            <h2 class="nb-section-title">Последние переводы</h2>
+        </div>
+
+        <div class="nb-tx-list">
+            @foreach (var tx in _txs.Where(t => t.Type == "Transfer"))
+            {
+                <div class="nb-tx">
+                    <div class="nb-tx__icon nb-tx__icon--blue">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+                    </div>
+                    <div class="nb-tx__info">
+                        <div class="nb-tx__desc">@tx.Description</div>
+                        <div class="nb-tx__date">@tx.CreatedAt.ToLocalTime().ToString("d MMM yyyy, HH:mm") · #@tx.TxRef</div>
+                        @if (!string.IsNullOrEmpty(tx.ToCardNumber))
+                        { <div class="nb-tx__meta">→ @tx.ToCardNumber</div> }
+                    </div>
+                    <div class="nb-tx__amount @(tx.FromCardId != null ? "nb-tx__amount--out" : "nb-tx__amount--in")">
+                        @(tx.FromCardId != null ? "−" : "+")@(tx.Amount.ToString("N0")) ₽
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    List<BankCard>    _cards = new();
+    List<Transaction> _txs   = new();
+    int     _fromCardId;
+    string  _toCard = "", _description = "", _error = "", _success = "";
+    decimal _amount;
+    bool    _processing;
+
+    void FormatCardInput(ChangeEventArgs e)
+    {
+        var raw = (e.Value?.ToString() ?? "").Replace(" ", "").Replace("-", "");
+        raw = new string(raw.Where(char.IsDigit).ToArray());
+        if (raw.Length > 16) raw = raw[..16];
+        _toCard = raw.Length switch {
+            <= 4  => raw,
+            <= 8  => $"{raw[..4]} {raw[4..]}",
+            <= 12 => $"{raw[..4]} {raw[4..8]} {raw[8..]}",
+            _     => $"{raw[..4]} {raw[4..8]} {raw[8..12]} {raw[12..]}"
+        };
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _cards      = await CardRepo.GetUserCardsAsync(Session.UserId);
+        _txs        = await TxRepo.GetUserTransactionsAsync(Session.UserId, 0, 20);
+        _fromCardId = _cards.FirstOrDefault(c => c.IsDefault)?.Id ?? 0;
+    }
+
+    async Task DoTransfer()
+    {
+        _error = ""; _success = "";
+        if (_fromCardId == 0)                      { _error = "Выберите карту"; return; }
+        if (string.IsNullOrWhiteSpace(_toCard))    { _error = "Введите номер карты получателя"; return; }
+        if (_amount <= 0)                          { _error = "Введите сумму"; return; }
+
+        _processing = true;
+        var (ok, err) = await CardSvc.TransferAsync(Session.UserId, _fromCardId, _toCard, _amount, _description);
+        _processing  = false;
+
+        if (ok)
+        {
+            _success = $"Перевод {_amount:N0} ₽ выполнен";
+            _amount  = 0; _toCard = ""; _description = "";
+            _cards   = await CardRepo.GetUserCardsAsync(Session.UserId);
+            _txs     = await TxRepo.GetUserTransactionsAsync(Session.UserId, 0, 20);
+        }
+        else _error = err ?? "Ошибка";
+    }
+}

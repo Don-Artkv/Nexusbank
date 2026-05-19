@@ -1,0 +1,98 @@
+@rendermode InteractiveServer
+@inject SessionService Session
+@inject INotificationRepository NotifRepo
+@inject NavigationManager Nav
+@implements IDisposable
+
+<div class="nb-notif-wrap">
+    <button class="nb-notif-btn" @onclick="ToggleNotif">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        @if (_unread > 0)
+        { <span class="nb-notif-badge">@_unread</span> }
+    </button>
+
+    @if (_showNotif)
+    {
+        <div class="nb-backdrop" @onclick="()=>_showNotif=false"></div>
+        <div class="nb-notif-panel">
+            <div class="nb-notif-panel__head">
+                <span>Уведомления</span>
+                @if (_notifs.Any())
+                { <button class="nb-notif-clear-btn" @onclick="ClearAll">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+                    Очистить
+                </button> }
+            </div>
+            @if (!_notifs.Any())
+            { <div class="nb-notif-panel__empty">Уведомлений нет</div> }
+            @foreach (var n in _notifs)
+            {
+                var notif = n;
+                <div class="nb-notif-item @(n.IsRead?"nb-notif-item--read":"")" @onclick="()=>GoNotif(notif)">
+                    <div class="nb-notif-item__dot @(n.IsRead?"":"active")"></div>
+                    <div style="flex:1">
+                        <div class="nb-notif-item__title">@n.Title</div>
+                        @if (!string.IsNullOrEmpty(n.Body))
+                        { <div class="nb-notif-item__body">@n.Body</div> }
+                        <div class="nb-notif-item__time">@n.CreatedAt.ToLocalTime().ToString("d MMM, HH:mm")</div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    List<Notification> _notifs = new();
+    bool _showNotif;
+    int  _unread;
+    Timer? _timer;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Session.IsAuthenticated) return;
+        await Load();
+        _timer = new Timer(async _ => await InvokeAsync(async () => {
+            await Load(); StateHasChanged();
+        }), null, 10000, 10000);
+    }
+
+    async Task Load()
+    {
+        _notifs = await NotifRepo.GetUserNotificationsAsync(Session.UserId, 15);
+        _unread = _notifs.Count(n => !n.IsRead);
+    }
+
+    async Task ToggleNotif()
+    {
+        _showNotif = !_showNotif;
+        if (_showNotif && _unread > 0)
+        {
+            await NotifRepo.MarkAllReadAsync(Session.UserId);
+            _unread = 0;
+            foreach (var n in _notifs) n.IsRead = true;
+        }
+    }
+
+    async Task MarkAll()
+    {
+        await NotifRepo.MarkAllReadAsync(Session.UserId);
+        _unread = 0;
+        foreach (var n in _notifs) n.IsRead = true;
+    }
+
+    async Task ClearAll()
+    {
+        await NotifRepo.DeleteAllAsync(Session.UserId);
+        _notifs.Clear();
+        _unread = 0;
+    }
+
+    void GoNotif(Notification n)
+    {
+        _showNotif = false;
+        if (!string.IsNullOrEmpty(n.Link)) Nav.NavigateTo(n.Link);
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

@@ -1,0 +1,16 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NexusBank.Domain",   "src\NexusBank.Domain\NexusBank.Domain.csproj",   "{B1000001-0000-0000-0000-000000000001}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NexusBank.Data",     "src\NexusBank.Data\NexusBank.Data.csproj",       "{B1000002-0000-0000-0000-000000000002}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NexusBank.Services", "src\NexusBank.Services\NexusBank.Services.csproj","{B1000003-0000-0000-0000-000000000003}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NexusBank.Web",      "src\NexusBank.Web\NexusBank.Web.csproj",          "{B1000004-0000-0000-0000-000000000004}"
+EndProject
+Global
+  GlobalSection(SolutionConfigurationPlatforms) = preSolution
+    Release|Any CPU = Release|Any CPU
+    Debug|Any CPU = Debug|Any CPU
+  EndGlobalSection
+EndGlobal
